@@ -563,6 +563,28 @@ p.page-sub{
   text-decoration:line-through;
 }
 
+/* STATUS DE ENVIO AO RH — REGISTROS DE TREINAMENTO */
+.stamp.rh-enviado{
+  border-color:#2563EB;
+  color:#1D4ED8;
+  background:#EFF6FF;
+  transform:rotate(1deg);
+  cursor:pointer;
+}
+
+.stamp.rh-pendente{
+  border-color:#D97706;
+  color:#B45309;
+  background:#FFF7ED;
+  transform:rotate(-1deg);
+  cursor:pointer;
+}
+
+.stamp.rh-enviado:hover,
+.stamp.rh-pendente:hover{
+  filter:brightness(.97);
+}
+
 tr.row-excluido{
   opacity:.55;
 }
@@ -739,7 +761,7 @@ function baixarHistoricoCSV(lista,nomeArquivo){
     excluido:'Excluído'
   };
 
-  let csv='Colaborador;Tipo;Data;Hora Inicial;Hora Final;Horas;Status;Motivo da Recusa;Detalhes\n';
+  let csv='Colaborador;Tipo;Data;Hora Inicial;Hora Final;Duração (HH:MM);Status;Motivo da Recusa;Detalhes\n';
 
   lista.forEach(r=>{
 
@@ -771,7 +793,7 @@ function baixarHistoricoCSV(lista,nomeArquivo){
       r.data ? r.data.split('-').reverse().join('/') : '',
       r.horaInicial||'',
       r.horaFinal||'',
-      String(Math.round((r.horasTotal||0)*100)/100).replace('.',','),
+      `${fmtHoras(r.horasTotal||0).h}:${fmtHoras(r.horasTotal||0).m}`,
       statusLabel[r.status]||r.status||'',
       (r.motivoNegacao||'').replace(/[;\r\n]+/g,', '),
       detalhe.replace(/[;\r\n]+/g,', ')
@@ -1944,12 +1966,23 @@ document
   </div>
 
 
-  <div class="history-actions">
+  <div class="history-actions" style="justify-content:flex-start;align-items:flex-end;gap:10px;flex-wrap:wrap;">
+    <div class="field" style="min-width:220px;">
+      <label for="hExportarTipo">Tipo de ação para exportar</label>
+      <select id="hExportarTipo">
+        <option value="treinamento">Treinamentos</option>
+        <option value="reuniao">Reuniões</option>
+        <option value="checklist">Checklists</option>
+        <option value="viagem">Viagens</option>
+        <option value="acao">Ações</option>
+      </select>
+    </div>
     <button
       class="btn-mini"
-      id="btnExportarHistoricoCSV"
-      type="button">
-      Baixar CSV
+      id="btnExportarHistoricoExcel"
+      type="button"
+      style="background:var(--red);color:#fff;border-color:var(--red);">
+      Baixar Excel para planilha
     </button>
   </div>
 
@@ -3049,6 +3082,8 @@ async function loadData(){
         conteudo:
           r.conteudo || '',
 
+        enviadoRH: r.enviado_rh === true,
+
         clienteChecklist:
           r.cliente_checklist || '',
 
@@ -3864,6 +3899,19 @@ function renderCamposEspecificos(){
 
           </div>
 
+          ${perfilAtual?.perfil === 'gestora' ? `
+            <div class="field-row">
+              <div class="field" style="grid-column:1/-1">
+                <label for="fEnviadoRH">Enviado para o RH?</label>
+                <select id="fEnviadoRH">
+                  <option value="false">Não</option>
+                  <option value="true">Sim</option>
+                </select>
+                <small style="color:var(--gray)">Marque “Sim” quando o treinamento já tiver sido encaminhado para contabilização no HHT.</small>
+              </div>
+            </div>
+          ` : ''}
+
         </div>
 
       `;
@@ -4452,7 +4500,11 @@ if(tipoAtual==='treinamento'){
             ).join(', '),
 
           conteudo:
-  conteudoProgramatico
+  conteudoProgramatico,
+
+          enviadoRH: perfilAtual?.perfil === 'gestora'
+            ? document.getElementById('fEnviadoRH')?.value === 'true'
+            : (registros.find(r=>r.id===registroEditandoId)?.enviadoRH === true)
 
         };
 
@@ -4547,6 +4599,14 @@ if(tipoAtual==='treinamento'){
   ...extra
 };
 
+    // Quem cadastrou o registro também deve constar como participante,
+    // independentemente do tipo de ação. Evita duplicidade pelo nome.
+    const participantesRegistro = partesParticipantes(registro.participantes || '');
+    if(colaborador && !participantesRegistro.some(nome =>
+      nome.toLocaleLowerCase('pt-BR') === colaborador.trim().toLocaleLowerCase('pt-BR')
+    )) participantesRegistro.unshift(colaborador.trim());
+    registro.participantes = participantesRegistro.join(', ');
+
     let salvouNoBanco = false;
 
     try{
@@ -4593,6 +4653,8 @@ if(tipoAtual==='treinamento'){
 
         conteudo:
           registro.conteudo || null,
+
+        enviado_rh: registro.enviadoRH === true,
 
         cliente_checklist:
           registro.clienteChecklist || null,
@@ -5027,6 +5089,8 @@ function detalheHTML(r){
       <b>Conteúdo programático:</b>
       ${esc(r.conteudo)||'-'}
 
+      ${perfilAtual?.perfil === 'gestora' ? `<br><b>Enviado para o RH:</b> ${r.enviadoRH ? 'Sim' : 'Não'}` : ''}
+
     `;
 
   }
@@ -5352,13 +5416,25 @@ function renderHistorico(){
 
         <td>
 
-          <span
-            class="stamp ${r.status}"
-            data-status-id="${esc(r.id)}"
-            style="${podeAlternar?'':'cursor:default'}">
+          <span style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span
+              class="stamp ${r.status}"
+              data-status-id="${esc(r.id)}"
+              style="${podeAlternar?'':'cursor:default'}">
 
-            ${STATUS_LABEL[r.status]}
+              ${STATUS_LABEL[r.status]}
 
+            </span>
+
+            ${perfilAtual?.perfil === 'gestora' && r.tipo === 'treinamento' && r.status === 'incluido' ? `
+              <button
+                type="button"
+                class="stamp ${r.enviadoRH ? 'rh-enviado' : 'rh-pendente'}"
+                data-rh-toggle-id="${esc(r.id)}"
+                title="Clique para atualizar o envio ao RH">
+                ${r.enviadoRH ? 'ENVIADO AO RH' : 'PENDENTE DE ENVIO'}
+              </button>
+            ` : ''}
           </span>
 
           ${
@@ -5486,6 +5562,12 @@ function renderHistorico(){
 
     });
 
+
+  wrap
+    .querySelectorAll('[data-rh-toggle-id]')
+    .forEach(btn=>{
+      btn.addEventListener('click', ()=>alternarEnviadoRH(btn.dataset.rhToggleId));
+    });
 
   wrap
     .querySelectorAll(
@@ -5659,6 +5741,27 @@ async function toggleStatus(id){
 
 }
 /* =========================================================
+   CONTROLE DE ENVIO AO RH — SOMENTE GESTORAS
+========================================================= */
+async function alternarEnviadoRH(id){
+  if(!somenteGestora()) return;
+  const registro = registros.find(r=>r.id===id);
+  if(!registro || registro.tipo!=='treinamento') return;
+  const novoValor = registro.enviadoRH !== true;
+  const { error } = await db.from('registros')
+    .update({ enviado_rh: novoValor })
+    .eq('id', id);
+  if(error){
+    console.error('Erro ao atualizar envio ao RH:', error);
+    showToast('Não foi possível atualizar o envio ao RH.');
+    return;
+  }
+  registro.enviadoRH = novoValor;
+  showToast(novoValor ? 'Treinamento marcado como enviado ao RH.' : 'Envio ao RH desmarcado.');
+  renderHistorico();
+}
+
+/* =========================================================
    EDITAR REGISTRO PENDENTE
 ========================================================= */
 
@@ -5772,6 +5875,11 @@ async function editarRegistro(id){
     ).value =
       r.obs || '';
 
+    criaChipsParticipantes(
+      'fParticipantesChips',
+      (r.participantes || '').split(',').map(p=>p.trim()).filter(Boolean)
+    );
+
   }else{
 
     document.getElementById(
@@ -5811,6 +5919,9 @@ async function editarRegistro(id){
       ).value =
         r.conteudo || '';
 
+      const campoEnviadoRH = document.getElementById('fEnviadoRH');
+      if(campoEnviadoRH) campoEnviadoRH.value = String(r.enviadoRH === true);
+
       criaChipsParticipantes(
         'fParticipantesChips',
         (r.participantes || '')
@@ -5831,6 +5942,11 @@ async function editarRegistro(id){
         'fObs'
       ).value =
         r.obs || '';
+
+      criaChipsParticipantes(
+        'fParticipantesChips',
+        (r.participantes || '').split(',').map(p=>p.trim()).filter(Boolean)
+      );
     }
 
     if(r.tipo === 'reuniao'){
@@ -6598,15 +6714,13 @@ document
 
 
     let csv =
-      'Colaborador;Tipo;Data;Hora Inicial;Hora Final;Horas;Detalhes\n';
+      'Colaborador;Tipo;Data;Hora Inicial;Hora Final;Duração (HH:MM);Detalhes\n';
 
 
     lista.forEach(r=>{
 
-      const horas =
-        Math.round(
-          r.horasTotal*100
-        )/100;
+      const duracao = fmtHoras(r.horasTotal||0);
+      const horas = `${duracao.h}:${duracao.m}`;
 
 
       let detalhe = '';
@@ -6664,8 +6778,7 @@ document
 
         r.horaFinal,
 
-        String(horas)
-          .replace('.',','),
+        horas,
 
         detalhe
           .replace(/;/g,',')
@@ -7344,6 +7457,268 @@ async function init(){
 }
 
 init();
+
+
+
+/* =========================================================
+   EXPORTAÇÃO POR TIPO — PLANILHA DE DISPONIBILIDADE
+   Gera arquivo Excel compatível (.xls), com colunas próprias
+   para cada tipo de ação e uma linha por participante.
+========================================================= */
+
+function valorExcel(valor){
+  return String(valor ?? '')
+    .replace(/&/g,'&amp;')
+    .replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;')
+    .replace(/'/g,'&#39;');
+}
+
+function partesParticipantes(valor){
+  return [...new Set(
+    String(valor || '')
+      .split(/[,;\n]+/)
+      .map(nome=>nome.trim())
+      .filter(Boolean)
+  )];
+}
+
+function diaMes(data){
+  const partes=String(data || '').split('-');
+  const meses=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+  const numeroMes=partes.length===3 ? Number(partes[1]) : 0;
+  return {
+    dia:partes.length===3 ? partes[2] : '',
+    mes:numeroMes>=1 && numeroMes<=12 ? meses[numeroMes-1] : ''
+  };
+}
+
+function horasExcel(registro){
+  // Excel armazena durações como fração de um dia. Com o formato [h]:mm,
+  // o valor aparece como horas acumuladas (ex.: 04:23), sem virar data de 1900.
+  const minutos=Math.round((Number(registro.horasTotal)||0)*60);
+  return minutos/1440;
+}
+
+function linhasExportacaoPorTipo(lista,tipo){
+  const linhas=[];
+
+  lista
+    .filter(r=>r.tipo===tipo)
+    .forEach(r=>{
+      const {dia,mes}=diaMes(r.data);
+      const inicio=r.horaInicial || '';
+      const termino=r.horaFinal || '';
+      // A carga horária fica intencionalmente em branco para cálculo na planilha do usuário.
+      const carga='';
+
+      if(tipo==='treinamento'){
+        // O instrutor também deve aparecer como participante.
+        const participantes=partesParticipantes(r.participantes);
+        if(r.colaborador && !participantes.some(p =>
+          p.toLocaleLowerCase('pt-BR') === String(r.colaborador).trim().toLocaleLowerCase('pt-BR')
+        )) participantes.unshift(String(r.colaborador).trim());
+        if(r.ministrante && !participantes.some(
+          p=>p.toLocaleLowerCase('pt-BR')===String(r.ministrante).trim().toLocaleLowerCase('pt-BR')
+        )){
+          participantes.push(String(r.ministrante).trim());
+        }
+        participantes.forEach(participante=>{
+          linhas.push([
+            r.tema||'',
+            r.conteudo||'',
+            r.ministrante||'',
+            participante,
+            dia,mes,inicio,termino,carga,
+            r.modalidade||'',
+            r.instituicao||''
+          ]);
+        });
+      }
+
+      if(tipo==='reuniao'){
+        const participantes=partesParticipantes(r.participantes);
+        if(r.colaborador && !participantes.some(p =>
+          p.toLocaleLowerCase('pt-BR') === String(r.colaborador).trim().toLocaleLowerCase('pt-BR')
+        )) participantes.unshift(String(r.colaborador).trim());
+        (participantes.length ? participantes : ['']).forEach(participante=>{
+          linhas.push([
+            r.tipoReuniao||'',
+            r.obs||'',
+            participante,
+            dia,mes,inicio,termino,carga
+          ]);
+        });
+      }
+
+      if(tipo==='checklist'){
+        linhas.push([
+          r.sistemaChecklist||r.sistema_checklist||'',
+          r.clienteChecklist||r.cliente_checklist||'',
+          r.colaborador||'',
+          dia,mes,inicio,termino,carga
+        ]);
+      }
+
+      if(tipo==='viagem'){
+        const participantes=partesParticipantes(r.participantes);
+        if(r.colaborador && !participantes.some(p =>
+          p.toLocaleLowerCase('pt-BR') === String(r.colaborador).trim().toLocaleLowerCase('pt-BR')
+        )) participantes.unshift(String(r.colaborador).trim());
+
+        const duracaoTrecho=(saida,chegada)=>{
+          if(!saida || !chegada) return '';
+          const [sh,sm]=String(saida).split(':').map(Number);
+          const [ch,cm]=String(chegada).split(':').map(Number);
+          if([sh,sm,ch,cm].some(n=>!Number.isFinite(n))) return '';
+          let minutos=(ch*60+cm)-(sh*60+sm);
+          if(minutos<0) minutos+=24*60;
+          // A coluna de carga horária será preenchida por fórmula na planilha.
+          return '';
+        };
+
+        const trechos=[
+          {nome:'IDA',origem:r.origemIda,destino:r.destinoIda,saida:r.idaSaida,chegada:r.idaChegada},
+          {nome:'VOLTA',origem:r.origemVolta,destino:r.destinoVolta,saida:r.voltaSaida,chegada:r.voltaChegada}
+        ].filter(t=>t.origem || t.destino || t.saida || t.chegada);
+
+        (participantes.length ? participantes : ['']).forEach(participante=>{
+          trechos.forEach(trecho=>{
+            linhas.push([
+              trecho.nome, trecho.origem||'', trecho.destino||'',
+              trecho.saida||'', trecho.chegada||'', participante,
+              dia, mes, duracaoTrecho(trecho.saida,trecho.chegada)
+            ]);
+          });
+        });
+      }
+
+      if(tipo==='acao'){
+        linhas.push([
+          r.acao||'',
+          r.obs||'',
+          r.colaborador||'',
+          dia,mes,inicio,termino,carga
+        ]);
+      }
+    });
+
+  return linhas;
+}
+
+function baixarExcelPorTipo(lista,tipo){
+  const configuracoes={
+    treinamento:{
+      nome:'treinamentos',
+      cabecalhos:['TEMA','CONTEÚDO PROGRAMÁTICO','INSTRUTOR','PARTICIPANTES','DIA','MÊS','INÍCIO','TÉRMINO','CARGA HORÁRIA','TIPO','INSTITUIÇÃO']
+    },
+    reuniao:{
+      nome:'reunioes',
+      cabecalhos:['TIPO DE REUNIÃO','OBS','PARTICIPANTES','DIA','MÊS','INÍCIO','TÉRMINO','CARGA HORÁRIA']
+    },
+    checklist:{
+      nome:'checklists',
+      cabecalhos:['TIPO DE CHECKLIST','NOME DO CLIENTE','COLABORADOR','DIA','MÊS','INÍCIO','TÉRMINO','CARGA HORÁRIA']
+    },
+    viagem:{
+      nome:'viagens',
+      cabecalhos:['TRECHO','ORIGEM','DESTINO','SAÍDA','CHEGADA','PARTICIPANTES','DIA','MÊS','CARGA HORÁRIA']
+    },
+    acao:{
+      nome:'acoes',
+      cabecalhos:['AÇÃO','DESCRIÇÃO','TÉCNICO','DIA','MÊS','INÍCIO','TÉRMINO','CARGA HORÁRIA']
+    }
+  };
+
+  const config=configuracoes[tipo];
+  const linhas=linhasExportacaoPorTipo(lista,tipo);
+
+  if(!config || !linhas.length){
+    showToast('Não há registros desse tipo para exportar com os filtros selecionados.');
+    return;
+  }
+
+  // A carga horária é calculada no Excel como duração, exibida em horas e minutos (hh:mm).
+  // Em viagens, considera saída e chegada.
+  const indiceDuracao={treinamento:8,reuniao:7,checklist:7,viagem:8,acao:7}[tipo];
+  const colunasHorario={
+    treinamento:{inicio:'G',termino:'H'},
+    reuniao:{inicio:'F',termino:'G'},
+    checklist:{inicio:'F',termino:'G'},
+    viagem:{inicio:'D',termino:'E'},
+    acao:{inicio:'F',termino:'G'}
+  }[tipo];
+  const indiceInicio={treinamento:6,reuniao:5,checklist:5,viagem:3,acao:5}[tipo];
+  const indiceTermino={treinamento:7,reuniao:6,checklist:6,viagem:4,acao:6}[tipo];
+  // Horários são exportados como valores numéricos de tempo do Excel.
+  const valorHoraExcel=(valor)=>{
+    const partes=String(valor||'').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if(!partes) return null;
+    const h=Number(partes[1]), m=Number(partes[2]);
+    if(h>23 || m>59) return null;
+    return (h*60+m)/1440;
+  };
+  const tabela=[
+    `<tr>${config.cabecalhos.map(c=>`<th>${valorExcel(c)}</th>`).join('')}</tr>`,
+    ...linhas.map((linha,indice)=>{
+      const numeroLinha=indice+2;
+      const inicio=valorHoraExcel(linha[indiceInicio]);
+      const termino=valorHoraExcel(linha[indiceTermino]);
+      let duracao='';
+      if(inicio!==null && termino!==null){
+        let minutos=Math.round((termino-inicio)*1440);
+        if(minutos<0) minutos+=1440;
+        duracao=(minutos/1440).toFixed(10);
+      }
+      return `<tr>${linha.map((c,i)=>{
+        if(i===indiceDuracao){
+          const formula=`=IF(OR(${colunasHorario.inicio}${numeroLinha}="",${colunasHorario.termino}${numeroLinha}=""),"",MOD(${colunasHorario.termino}${numeroLinha}-${colunasHorario.inicio}${numeroLinha},1))`;
+          const exibicao=duracao==='' ? '' : `${String(Math.floor(Number(duracao)*24)).padStart(2,'0')}:${String(Math.round(Number(duracao)*1440)%60).padStart(2,'0')}`;
+          return `<td x:num="${duracao}" x:f="${formula}" style="mso-number-format:'[h]:mm';">${exibicao}</td>`;
+        }
+        if(i===indiceInicio || i===indiceTermino){
+          const tempo=valorHoraExcel(c);
+          return tempo===null ? `<td>${valorExcel(c)}</td>` : `<td x:num="${tempo.toFixed(10)}" style="mso-number-format:'hh:mm';">${valorExcel(c)}</td>`;
+        }
+        return `<td>${valorExcel(c)}</td>`;
+      }).join('')}</tr>`;
+    })
+  ].join('');
+
+  const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office"
+    xmlns:x="urn:schemas-microsoft-com:office:excel"
+    xmlns="http://www.w3.org/TR/REC-html40">
+    <head><meta charset="UTF-8"><style>
+      table{border-collapse:collapse;font-family:Arial,sans-serif}
+      th,td{border:1px solid #999;padding:5px 8px;text-align:left}
+      th{font-weight:bold;background:#eeeeee}
+    </style></head><body><table>${tabela}</table></body></html>`;
+
+  const blob=new Blob(['\ufeff',html],{type:'application/vnd.ms-excel;charset=utf-8;'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;
+  a.download=`${config.nome}-${document.getElementById('hFiltroMes').value||'todos'}.xls`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast('Arquivo Excel gerado com sucesso.');
+}
+
+document
+.getElementById('btnExportarHistoricoExcel')
+.addEventListener('click',()=>{
+  const mes=document.getElementById('hFiltroMes').value;
+  const colaborador=document.getElementById('hFiltroColab').value;
+  const status=document.getElementById('hFiltroStatus').value;
+  const tipo=document.getElementById('hExportarTipo').value;
+
+  const lista=filtraRegistros({mes,colaborador,tipo:'',status});
+  baixarExcelPorTipo(lista,tipo);
+});
+
 
 </script>
 
