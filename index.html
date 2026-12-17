@@ -1977,6 +1977,13 @@ document
         <option value="acao">Ações</option>
       </select>
     </div>
+    <div class="field" style="min-width:200px;">
+      <label for="hExportarStatus">Registros para exportar</label>
+      <select id="hExportarStatus">
+        <option value="todos">Todos (pendentes e incluídos)</option>
+        <option value="pendente">Somente pendentes</option>
+      </select>
+    </div>
     <button
       class="btn-mini"
       id="btnExportarHistoricoExcel"
@@ -7712,10 +7719,17 @@ document
 .addEventListener('click',()=>{
   const mes=document.getElementById('hFiltroMes').value;
   const colaborador=document.getElementById('hFiltroColab').value;
-  const status=document.getElementById('hFiltroStatus').value;
   const tipo=document.getElementById('hExportarTipo').value;
+  const filtroExportacao=document.getElementById('hExportarStatus').value;
 
-  const lista=filtraRegistros({mes,colaborador,tipo:'',status});
+  // A exportação considera somente registros ativos: pendentes e incluídos.
+  // Negados/recusados e excluídos nunca entram no arquivo.
+  const registrosFiltrados=filtraRegistros({mes,colaborador,tipo:'',status:''});
+  const lista=registrosFiltrados.filter(r=>
+    filtroExportacao==='pendente'
+      ? r.status==='pendente'
+      : r.status==='pendente' || r.status==='incluido'
+  );
   baixarExcelPorTipo(lista,tipo);
 });
 
